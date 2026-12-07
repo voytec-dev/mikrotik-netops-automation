@@ -10,10 +10,10 @@ import urllib.request
 
 try:
     from dotenv import load_dotenv
-
-    load_dotenv()
 except ImportError:
-    pass
+    load_dotenv = None
+
+_ENV_LOADED = False
 
 
 def env_bool(name, default=False):
@@ -26,16 +26,42 @@ def env_bool(name, default=False):
 # =====================================================================
 # 1. KONFIGURACJA POŁĄCZENIA (READ-ONLY)
 # =====================================================================
-NETBOX_URL = os.getenv("NETBOX_URL", "http://netbox.local:8000")
-NETBOX_TOKEN = os.getenv("NETBOX_TOKEN", "")
-NETBOX_VERIFY_SSL = env_bool("NETBOX_VERIFY_SSL", True)
+def reload_config():
+    """Odświeża zmienne konfiguracyjne ze zmiennych środowiskowych."""
+    global NETBOX_URL, NETBOX_TOKEN, NETBOX_VERIFY_SSL
+    global MGMT_VPN_ROLE_NAME, FALLBACK_MGMT_SUPERNET
+    global OXIDIZED_TAG_NAME, OXIDIZED_URL
 
-MGMT_VPN_ROLE_NAME = os.getenv("MGMT_VPN_ROLE_NAME", "Wireguard Management")
-FALLBACK_MGMT_SUPERNET = ipaddress.ip_network(
-    os.getenv("FALLBACK_MGMT_SUPERNET", "10.0.0.0/22")
-)
-OXIDIZED_TAG_NAME = os.getenv("OXIDIZED_TAG_NAME", "oxidized")
-OXIDIZED_URL = os.getenv("OXIDIZED_URL", "").strip()
+    NETBOX_URL = os.getenv("NETBOX_URL", "http://netbox.local:8000")
+    NETBOX_TOKEN = os.getenv("NETBOX_TOKEN", "")
+    NETBOX_VERIFY_SSL = env_bool("NETBOX_VERIFY_SSL", True)
+
+    MGMT_VPN_ROLE_NAME = os.getenv("MGMT_VPN_ROLE_NAME", "Wireguard Management")
+    FALLBACK_MGMT_SUPERNET = ipaddress.ip_network(
+        os.getenv("FALLBACK_MGMT_SUPERNET", "10.0.0.0/22")
+    )
+    OXIDIZED_TAG_NAME = os.getenv("OXIDIZED_TAG_NAME", "oxidized")
+    OXIDIZED_URL = os.getenv("OXIDIZED_URL", "").strip()
+
+
+def load_env_config(env_file=None):
+    """Ładuje zmienne środowiskowe z wybranego pliku .env (lub domyślnego .env) i odświeża konfigurację."""
+    global _ENV_LOADED
+    if env_file is not None:
+        if load_dotenv is None:
+            print("[X] Brak pakietu 'python-dotenv'. Zainstaluj zależności: pip install -r requirements.txt")
+            sys.exit(1)
+        if not os.path.isfile(env_file):
+            print(f"[X] Nie znaleziono pliku konfiguracyjnego: {env_file}")
+            sys.exit(1)
+        load_dotenv(dotenv_path=env_file, override=True)
+    elif load_dotenv is not None:
+        load_dotenv()
+    _ENV_LOADED = True
+    reload_config()
+
+
+reload_config()
 
 
 # =====================================================================
@@ -206,9 +232,12 @@ def make_slug(text):
 
 
 def init_netbox():
+    if not _ENV_LOADED:
+        load_env_config(None)
     if not NETBOX_TOKEN:
         print(
-            "[X] Brak zmiennej NETBOX_TOKEN. Skopiuj .env.example do .env i uzupełnij dane dostępowe."
+            "[X] Brak zmiennej NETBOX_TOKEN. Skopiuj .env.example do .env "
+            "lub wskaż plik konfiguracyjny przez --env-file."
         )
         sys.exit(1)
     try:
@@ -568,7 +597,7 @@ def main():
     )
     parser.add_argument(
         "--oxidized-url",
-        default=OXIDIZED_URL,
+        default=None,
         help="Opcjonalny adres Oxidized Web UI (np. http://127.0.0.1:8888) do weryfikacji /nodes.json.",
     )
     parser.add_argument(
@@ -577,7 +606,15 @@ def main():
         default="",
         help="Opcjonalna ścieżka zapisu zbiorczego raportu CSV.",
     )
+    parser.add_argument(
+        "--env-file",
+        default=None,
+        help="Ścieżka do pliku .env z konfiguracją NetBox/Oxidized (domyślnie .env z bieżącego katalogu).",
+    )
     args = parser.parse_args()
+
+    load_env_config(args.env_file)
+    oxidized_url = args.oxidized_url if args.oxidized_url is not None else OXIDIZED_URL
 
     if not os.path.exists(args.peers_file):
         print(f"[X] Nie znaleziono pliku: {args.peers_file}")
@@ -596,7 +633,7 @@ def main():
         )
         sys.exit(1)
     nb_inv = fetch_netbox_inventory(nb, mgmt_networks)
-    ox_data = fetch_oxidized_nodes(args.oxidized_url)
+    ox_data = fetch_oxidized_nodes(oxidized_url)
 
     results = reconcile(peers, nb_inv, ox_data, stale_days=args.stale_days)
 

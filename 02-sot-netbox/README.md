@@ -57,13 +57,16 @@ Skrypt przetwarza pliki z podanego katalogu w deterministycznej kolejności (naj
 * **Tryb pełnej synchronizacji (domyślny):** pełna synchronizacja całej floty oraz czyszczenie starych IP / wycofanych interfejsów wirtualnych.
 * **`--only-new` (tryb bezpieczny):** wyszukuje urządzenie w NetBoxie **najpierw po numerze seryjnym (`serial`)**, a dopiero w drugiej kolejności po nazwie (`name`). Jeśli obiekt istnieje już ze statusem **`active`**, zostaje pominięty bez nadpisywania SoT i bez przenoszenia pliku do archiwum.
 * **`--no-archive`:** wyłącza przenoszenie przetworzonych plików do podkatalogu `ARCHIVE_DIR_NAME` (nadpisuje `ARCHIVE_IMPORTED_FILES`).
+* **`--env-file`:** wskazuje zewnętrzny plik `.env` (np. przechowywany poza repozytorium według zasady *Code vs. Config*; domyślnie `.env` z bieżącego katalogu).
 
 ```bash
 # Test pełnej synchronizacji bez przenoszenia plików do archiwum:
 .venv/bin/python sync_mikrotik_to_netbox.py /sciezka/do/eksportow --no-archive
 
-# Tryb bezpieczny (dodaje tylko nowe lub nieaktywne urządzenia, pomija 'active'):
-.venv/bin/python sync_mikrotik_to_netbox.py /sciezka/do/eksportow --only-new --no-archive
+# Tryb bezpieczny z zewnętrznym plikiem konfiguracyjnym:
+.venv/bin/python sync_mikrotik_to_netbox.py /sciezka/do/eksportow \
+  --env-file /sciezka/do/configs/mikrotik/.env.mikrotik \
+  --only-new --no-archive
 
 # Standardowy import wsadowy z archiwizacją przetworzonych plików:
 .venv/bin/python sync_mikrotik_to_netbox.py /sciezka/do/eksportow
@@ -83,9 +86,10 @@ Dopasowanie peera WG do NetBoxa przebiega w kolejności: adres IP zarządzania W
    ```routeros
    /interface/wireguard/peers/print terse without-paging where interface=wg-mgmt
    ```
-2. Uruchom audyt (opcjonalnie z `--oxidized-url`, jeśli Oxidized jest dostępny po sieci):
+2. Uruchom audyt (opcjonalnie z `--oxidized-url` oraz zewnętrznym `--env-file`):
    ```bash
    .venv/bin/python audit_wg_reconciliation.py wg_peers.txt \
+     --env-file /sciezka/do/configs/mikrotik/.env.mikrotik \
      --stale-days 7 \
      --oxidized-url http://netops-mgmt.local:8888 \
      --csv raport_rozjazdow.csv
@@ -96,6 +100,7 @@ Dopasowanie peera WG do NetBoxa przebiega w kolejności: adres IP zarządzania W
 | Argument / Flaga | Domyślna wartość | Opis |
 | :--- | :--- | :--- |
 | `peers_file` | *(wymagany)* | Ścieżka do pliku ze zrzutem `/interface/wireguard/peers/print terse ...` |
+| `--env-file` | *(domyślne `.env`)* | Ścieżka do zewnętrznego pliku `.env` z konfiguracją NetBox/Oxidized |
 | `--stale-days` | `7` | Próg dni od `last-handshake`, powyżej którego peer uznawany jest za nieaktywny |
 | `--oxidized-url` | `OXIDIZED_URL` z `.env` | Opcjonalny adres Oxidized Web UI do odpytania `/nodes.json` |
 | `--csv` | *(brak)* | Opcjonalna ścieżka zapisu zbiorczego raportu CSV (`utf-8-sig`) |

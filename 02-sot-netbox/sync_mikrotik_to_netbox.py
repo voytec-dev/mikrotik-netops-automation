@@ -8,7 +8,7 @@ import sys
 import pynetbox
 from dotenv import load_dotenv
 
-load_dotenv()
+_ENV_LOADED = False
 
 
 def env_bool(name, default=False):
@@ -21,27 +21,52 @@ def env_bool(name, default=False):
 # =====================================================================
 # 1. KONFIGURACJA POŁĄCZENIA I ZACHOWANIA SKRYPTU
 # =====================================================================
-NETBOX_URL = os.getenv("NETBOX_URL", "http://netbox.local:8000")
-NETBOX_TOKEN = os.getenv("NETBOX_TOKEN", "")
-NETBOX_VERIFY_SSL = env_bool("NETBOX_VERIFY_SSL", True)
+def reload_config():
+    """Odświeża zmienne konfiguracyjne ze zmiennych środowiskowych."""
+    global NETBOX_URL, NETBOX_TOKEN, NETBOX_VERIFY_SSL
+    global ARCHIVE_IMPORTED_FILES, ARCHIVE_DIR_NAME
+    global CLEANUP_REMOVED_IPS, CLEANUP_REMOVED_VIRTUAL_INTERFACES
+    global MGMT_VPN_ROLE_NAME, FALLBACK_MGMT_SUPERNET
+    global AUTO_SET_PLATFORM, AUTO_TAG_OXIDIZED, OXIDIZED_TAG_NAME, OXIDIZED_TAG_REQUIRE_MGMT_IP
 
-# Czy przenosić przetworzone pliki do podkatalogu archiwum?
-ARCHIVE_IMPORTED_FILES = env_bool("ARCHIVE_IMPORTED_FILES", True)
-ARCHIVE_DIR_NAME = os.getenv("ARCHIVE_DIR_NAME", "zaimportowane")
+    NETBOX_URL = os.getenv("NETBOX_URL", "http://netbox.local:8000")
+    NETBOX_TOKEN = os.getenv("NETBOX_TOKEN", "")
+    NETBOX_VERIFY_SSL = env_bool("NETBOX_VERIFY_SSL", True)
 
-# Czy usuwać z urządzenia w NetBoxie stare adresy IP i wycofane interfejsy wirtualne?
-CLEANUP_REMOVED_IPS = env_bool("CLEANUP_REMOVED_IPS", True)
-CLEANUP_REMOVED_VIRTUAL_INTERFACES = env_bool("CLEANUP_REMOVED_VIRTUAL_INTERFACES", True)
+    # Czy przenosić przetworzone pliki do podkatalogu archiwum?
+    ARCHIVE_IMPORTED_FILES = env_bool("ARCHIVE_IMPORTED_FILES", True)
+    ARCHIVE_DIR_NAME = os.getenv("ARCHIVE_DIR_NAME", "zaimportowane")
 
-# Nazwa roli w NetBoxie identyfikującej globalną sieć zarządzania (np. WireGuard do Core Routera / systemu zarządzania)
-MGMT_VPN_ROLE_NAME = os.getenv("MGMT_VPN_ROLE_NAME", "Wireguard Management")
-FALLBACK_MGMT_SUPERNET = ipaddress.ip_network(os.getenv("FALLBACK_MGMT_SUPERNET", "10.0.0.0/22"))
+    # Czy usuwać z urządzenia w NetBoxie stare adresy IP i wycofane interfejsy wirtualne?
+    CLEANUP_REMOVED_IPS = env_bool("CLEANUP_REMOVED_IPS", True)
+    CLEANUP_REMOVED_VIRTUAL_INTERFACES = env_bool("CLEANUP_REMOVED_VIRTUAL_INTERFACES", True)
 
-# Automatyczne metadane pod Oxidized i dynamiczne inventory Ansible
-AUTO_SET_PLATFORM = env_bool("AUTO_SET_PLATFORM", True)
-AUTO_TAG_OXIDIZED = env_bool("AUTO_TAG_OXIDIZED", True)
-OXIDIZED_TAG_NAME = os.getenv("OXIDIZED_TAG_NAME", "oxidized")
-OXIDIZED_TAG_REQUIRE_MGMT_IP = env_bool("OXIDIZED_TAG_REQUIRE_MGMT_IP", True)
+    # Nazwa roli w NetBoxie identyfikującej globalną sieć zarządzania (np. WireGuard do Core Routera / systemu zarządzania)
+    MGMT_VPN_ROLE_NAME = os.getenv("MGMT_VPN_ROLE_NAME", "Wireguard Management")
+    FALLBACK_MGMT_SUPERNET = ipaddress.ip_network(os.getenv("FALLBACK_MGMT_SUPERNET", "10.0.0.0/22"))
+
+    # Automatyczne metadane pod Oxidized i dynamiczne inventory Ansible
+    AUTO_SET_PLATFORM = env_bool("AUTO_SET_PLATFORM", True)
+    AUTO_TAG_OXIDIZED = env_bool("AUTO_TAG_OXIDIZED", True)
+    OXIDIZED_TAG_NAME = os.getenv("OXIDIZED_TAG_NAME", "oxidized")
+    OXIDIZED_TAG_REQUIRE_MGMT_IP = env_bool("OXIDIZED_TAG_REQUIRE_MGMT_IP", True)
+
+
+def load_env_config(env_file=None):
+    """Ładuje zmienne środowiskowe z wybranego pliku .env (lub domyślnego .env) i odświeża konfigurację."""
+    global _ENV_LOADED
+    if env_file is not None:
+        if not os.path.isfile(env_file):
+            print(f"[X] Nie znaleziono pliku konfiguracyjnego: {env_file}")
+            sys.exit(1)
+        load_dotenv(dotenv_path=env_file, override=True)
+    else:
+        load_dotenv()
+    _ENV_LOADED = True
+    reload_config()
+
+
+reload_config()
 
 nb = None
 GLOBAL_MGMT_NETWORKS = []
@@ -157,8 +182,13 @@ def init_netbox():
     global nb, GLOBAL_MGMT_NETWORKS
     if nb is not None:
         return nb
+    if not _ENV_LOADED:
+        load_env_config(None)
     if not NETBOX_TOKEN:
-        print("[X] Brak zmiennej NETBOX_TOKEN. Skopiuj .env.example do .env i uzupełnij dane dostępowe.")
+        print(
+            "[X] Brak zmiennej NETBOX_TOKEN. Skopiuj .env.example do .env "
+            "lub wskaż plik konfiguracyjny przez --env-file."
+        )
         sys.exit(1)
     nb = pynetbox.api(NETBOX_URL, token=NETBOX_TOKEN)
     nb.http_session.verify = NETBOX_VERIFY_SSL
@@ -2688,7 +2718,13 @@ if __name__ == "__main__":
         action="store_true",
         help="Tryb Day-1 Safe: pomija urządzenia już istniejące w NetBoxie ze statusem 'active' (sprawdzane najpierw po SN, potem po nazwie).",
     )
+    parser.add_argument(
+        "--env-file",
+        default=None,
+        help="Ścieżka do pliku .env z konfiguracją NetBox (domyślnie .env z bieżącego katalogu).",
+    )
     args = parser.parse_args()
+    load_env_config(args.env_file)
     process_batch(
         args.folder,
         archive_files=False if args.no_archive else None,
