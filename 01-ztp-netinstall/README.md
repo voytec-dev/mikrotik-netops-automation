@@ -4,8 +4,8 @@ Wrapper w Pythonie ([`autonetinstall.py`](autonetinstall.py)) uruchamiany jako u
 
 ## Jak działa provisioning ZTP
 
-1. Skrypt [`autonetinstall.py`](autonetinstall.py) uruchamia w pętli `./netinstall-cli -i <NETINSTALL_IFACE> [-r <BRANDING_PKG>] <pliki .npk>`.
-2. Przy starcie sprawdza obecność `./netinstall-cli` oraz obrazów zdefiniowanych w słowniku `ARCH_FILES` (`mipsbe`, `mmips`, `arm`, `arm64`, `smips`) — brakujące architektury są pomijane, ale co najmniej jeden plik `.npk` musi być dostępny.
+1. Skrypt [`autonetinstall.py`](autonetinstall.py) uruchamia w pętli `./netinstall-cli -i <NETINSTALL_IFACE> [-sm <MODE_SCRIPT_FILE>] [-r <BRANDING_PKG>] <pliki .npk>`.
+2. Przy starcie sprawdza obecność `./netinstall-cli` oraz obrazów `routeros-<ROUTEROS_VERSION>-<arch>.npk` dla obsługiwanych architektur (`mipsbe`, `mmips`, `arm`, `arm64`, `smips`) — brakujące architektury są pomijane, ale co najmniej jeden plik `.npk` musi być dostępny. Jeśli ustawiono `MODE_SCRIPT_FILE` (wymaga `netinstall-cli` i RouterOS ≥ 7.22), a plik jeszcze nie istnieje, skrypt automatycznie generuje go z wpisem `/system/device-mode/update mode=<DEVICE_MODE>` (przykład w [`mode.rsc.example`](mode.rsc.example)) i przekazuje przez `-sm`, aby odblokować tryb urządzenia przy pierwszym starcie bez fizycznego wciskania przycisku RESET (puste `MODE_SCRIPT_FILE=` wyłącza tę funkcję).
 3. Jeśli w katalogu roboczym znajduje się paczka brandingowa (`BRANDING_PKG`, domyślnie `custom-branding.dpk`), jest przekazywana flagą `-r`. Zawiera ona zaszyty skrypt startowy `default-configuration` (zanonimizowany przykład dla modeli 5-portowych znajduje się w [`ztp-bootstrap.rsc.example`](ztp-bootstrap.rsc.example)): po restarcie router odczytuje swój numer seryjny (SN), odpytuje zewnętrzne *Provisioning API* (z ponawianiem co minutę przez `AutoProvisioningSched`, dopóki pobrana konfiguracja docelowa nie usunie schedulera), pobiera docelową konfigurację, zestawia tunel WireGuard do Core Routera i automatycznie trafia do NetBoxa. Gdy plik `.dpk` nie istnieje, instalowany jest czysty RouterOS.
 4. Skrypt parsuje na bieżąco stdout/stderr `netinstall-cli` i wysyła powiadomienia HTML na Telegram (start serwera ZTP, przydzielenie IP, wykryty MAC routera, formatowanie dysku, wysyłanie pakietów, zakończenie instalacji, błędy krytyczne). Jeśli `TELEGRAM_BOT_TOKEN` lub `TELEGRAM_CHAT_ID` są puste, powiadomienia są automatycznie wyłączone.
 
@@ -27,7 +27,10 @@ Szablon w [`.env.example`](.env.example):
 | Zmienna | Domyślna wartość | Opis |
 | :--- | :--- | :--- |
 | `NETINSTALL_IFACE` | `ens19` | Nazwa interfejsu sieciowego wpiętego w izolowany VLAN ZTP |
+| `ROUTEROS_VERSION` | `7.24.1` | Wersja obrazów `routeros-<ROUTEROS_VERSION>-<arch>.npk` ładowanych z katalogu roboczego |
 | `BRANDING_PKG` | `custom-branding.dpk` | Nazwa pliku paczki brandingowej `.dpk` przekazywanej przez `-r` |
+| `MODE_SCRIPT_FILE` | `mode.rsc` | Ścieżka do pliku Mode Script (`-sm`, RouterOS ≥ 7.22); pusta wartość wyłącza `-sm` |
+| `DEVICE_MODE` | `advanced` | Docelowy tryb w automatycznie tworzonym `mode.rsc` (`/system/device-mode/update`) |
 | `TELEGRAM_BOT_TOKEN` | *(opcjonalna)* | Token bota Telegram do powiadomień o postępie instalacji |
 | `TELEGRAM_CHAT_ID` | *(opcjonalna)* | ID czatu lub grupy Telegram |
 

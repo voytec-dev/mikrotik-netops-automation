@@ -1,0 +1,3 @@
+# RouterOS >= 7.22 Mode Script (-sm)
+# Wykonywany na pierwszym starcie przed konfiguracją domyślną (bez konieczności fizycznego wciskania RESET)
+/system/device-mode/update mode=advanced

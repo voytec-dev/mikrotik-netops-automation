@@ -9,31 +9,31 @@ from dotenv import load_dotenv
 load_dotenv()
 
 # --- KONFIGURACJA ---
-NETINSTALL_PATH = "./netinstall-cli"
-INTERFACE = os.getenv("NETINSTALL_IFACE", "ens19")
-BRANDING_PKG = os.getenv("BRANDING_PKG", "custom-branding.dpk")
+NETINSTALL_PATH: str = os.getenv("NETINSTALL_PATH", "./netinstall-cli")
+INTERFACE: str = os.getenv("NETINSTALL_IFACE", "ens19")
+BRANDING_PKG: str = os.getenv("BRANDING_PKG", "custom-branding.dpk").strip()
+MODE_SCRIPT_FILE: str = os.getenv("MODE_SCRIPT_FILE", "mode.rsc").strip()
+DEVICE_MODE: str = os.getenv("DEVICE_MODE", "advanced").strip()
+ROUTEROS_VERSION: str = os.getenv("ROUTEROS_VERSION", "7.24.1").strip()
 
 # --- KONFIGURACJA TELEGRAM ---
-TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
-TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID")
+TELEGRAM_BOT_TOKEN: str | None = os.getenv("TELEGRAM_BOT_TOKEN")
+TELEGRAM_CHAT_ID: str | None = os.getenv("TELEGRAM_CHAT_ID")
 
-# --- PLIKI DO ZAŁADOWANIA ---
-ARCH_FILES = {
-    "mipsbe": "routeros-7.20.4-mipsbe.npk",
-    "mmips": "routeros-7.20.4-mmips.npk",
-    "arm": "routeros-7.20.4-arm.npk",
-    "arm64": "routeros-7.20.6-arm64.npk",
-    "smips": "routeros-7.20.4-smips.npk",
+# --- PLIKI DO ZAŁADOWANIA (RouterOS >= 7.22 dla wsparcia Mode Script -sm) ---
+ARCHITECTURES: tuple[str, ...] = ("mipsbe", "mmips", "arm", "arm64", "smips")
+ARCH_FILES: dict[str, str] = {
+    arch: f"routeros-{ROUTEROS_VERSION}-{arch}.npk" for arch in ARCHITECTURES
 }
 
 
-def log(msg, symbol="ℹ️"):
+def log(msg: str, symbol: str = "ℹ️") -> None:
     """Wyświetla sformatowany komunikat z czasem w konsoli."""
     timestamp = time.strftime("%H:%M:%S")
     print(f"[{timestamp}] {symbol} {msg}", flush=True)
 
 
-def send_telegram(text, symbol="ℹ️"):
+def send_telegram(text: str, symbol: str = "ℹ️") -> None:
     """Wysyła powiadomienie o postępie instalacji na Telegram."""
     if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
         return
@@ -51,12 +51,27 @@ def send_telegram(text, symbol="ℹ️"):
         print(f"  ⚠️ Błąd wysyłania powiadomienia Telegram: {e}", flush=True)
 
 
-def check_files():
+def ensure_mode_script() -> None:
+    """Tworzy plik Mode Script (np. mode.rsc), jeśli jest włączony i nie istnieje."""
+    if not MODE_SCRIPT_FILE:
+        return
+    if not os.path.exists(MODE_SCRIPT_FILE):
+        with open(MODE_SCRIPT_FILE, "w", encoding="utf-8") as f:
+            f.write(f"/system/device-mode/update mode={DEVICE_MODE}\n")
+        log(
+            f"Utworzono plik {MODE_SCRIPT_FILE} z regułą odblokowania trybu ({DEVICE_MODE}).",
+            "🛠️",
+        )
+
+
+def check_files() -> list[str]:
     if not os.path.exists(NETINSTALL_PATH):
         log(f"Brak pliku wykonywalnego: {NETINSTALL_PATH}", "❌")
         sys.exit(1)
 
-    valid_files = []
+    ensure_mode_script()
+
+    valid_files: list[str] = []
     print("\n--- SPRAWDZANIE PLIKÓW ---")
     for arch, filename in ARCH_FILES.items():
         if os.path.exists(filename):
@@ -72,11 +87,19 @@ def check_files():
     return valid_files
 
 
-def main_loop():
+def main_loop() -> None:
     files_to_load = check_files()
-    cmd = [NETINSTALL_PATH, "-i", INTERFACE]
+    cmd: list[str] = [NETINSTALL_PATH, "-i", INTERFACE]
 
-    if os.path.exists(BRANDING_PKG):
+    use_mode_script = bool(MODE_SCRIPT_FILE and os.path.exists(MODE_SCRIPT_FILE))
+    if use_mode_script:
+        cmd.extend(["-sm", MODE_SCRIPT_FILE])
+        log(
+            f"Załadowano Mode Script (odblokowanie device-mode): {MODE_SCRIPT_FILE}",
+            "🔓",
+        )
+
+    if BRANDING_PKG and os.path.exists(BRANDING_PKG):
         cmd.extend(["-r", BRANDING_PKG])
         log(f"Załadowano pakiet startowy/branding: {BRANDING_PKG}", "⚙️")
     else:
@@ -84,10 +107,14 @@ def main_loop():
 
     cmd.extend(files_to_load)
 
-    log(f"Start serwera na interfejsie {INTERFACE}. Oczekiwanie na urządzenia...", "🚀")
+    log(
+        f"Start serwera na interfejsie {INTERFACE} (RouterOS {ROUTEROS_VERSION}). Oczekiwanie na urządzenia...",
+        "🚀",
+    )
     send_telegram("Serwer ZTP AKTYWNY - oczekiwanie na routery...", "🚀")
 
     while True:
+        proc: subprocess.Popen[str] | None = None
         try:
             proc = subprocess.Popen(
                 cmd,
@@ -97,6 +124,7 @@ def main_loop():
                 bufsize=1,
             )
 
+            assert proc.stdout is not None
             while True:
                 line = proc.stdout.readline()
                 if not line:
@@ -105,19 +133,23 @@ def main_loop():
                 if not line or "MSFT 5.0" in line:
                     continue
 
-                if "Assigned" in line and "to" in line:
-                    log("Router przyjął adres IP. Nawiązano połączenie.", "🤝")
-                    send_telegram("Router przyjął adres IP. Nawiązano połączenie.", "🤝")
-
-                elif "Booting device" in line:
+                if "Booting device" in line:
                     mac_match = re.search(
                         r"([0-9A-Fa-f]{2}[:-]){5}([0-9A-Fa-f]{2})", line
                     )
-                    current_mac = mac_match.group(0).upper() if mac_match else "Nieznany"
+                    current_mac = (
+                        mac_match.group(0).upper() if mac_match else "Nieznany"
+                    )
                     log(f"Wykryto router: {current_mac}", "🔌")
                     send_telegram(
                         f"Wykryto router!\n<b>MAC:</b> <code>{current_mac}</code>\nRozpoczęto instalację RouterOS.",
                         "🔌",
+                    )
+
+                elif "Assigned" in line and "to" in line:
+                    log("Router przyjął adres IP. Nawiązano połączenie.", "🤝")
+                    send_telegram(
+                        "Router przyjął adres IP. Nawiązano połączenie.", "🤝"
                     )
 
                 elif "Formatting" in line:
@@ -125,16 +157,35 @@ def main_loop():
                     send_telegram("Formatowanie dysku routera...", "🧹")
 
                 elif "Sending packages" in line:
-                    log("Wgrywanie pakietów RouterOS...", "📦")
-                    send_telegram("Wgrywanie oprogramowania RouterOS...", "📦")
+                    log("Wgrywanie pakietów RouterOS i skryptów...", "📦")
+                    msg = (
+                        "Wgrywanie oprogramowania RouterOS i Mode Script..."
+                        if use_mode_script
+                        else "Wgrywanie oprogramowania RouterOS..."
+                    )
+                    send_telegram(msg, "📦")
 
                 elif "Successfully finished" in line:
                     log("SUKCES! Instalacja zakończona pomyślnie.", "✅")
-                    log("Router uruchamia się ponownie. Można odłączyć.", "✂️")
-                    send_telegram(
-                        "<b>Instalacja zakończona pomyślnie!</b>\nMożesz odłączyć urządzenie.",
-                        "✅",
-                    )
+                    if use_mode_script:
+                        log(
+                            f"Router restartuje się w trybie {DEVICE_MODE}. Możesz go odłączyć.",
+                            "✂️",
+                        )
+                        send_telegram(
+                            "<b>Instalacja zakończona pomyślnie!</b>\n"
+                            f"Urządzenie odblokowane do trybu <code>{DEVICE_MODE}</code>.\n"
+                            "Możesz odłączyć urządzenie.",
+                            "✅",
+                        )
+                    else:
+                        log(
+                            "Router uruchamia się ponownie. Można odłączyć.", "✂️"
+                        )
+                        send_telegram(
+                            "<b>Instalacja zakończona pomyślnie!</b>\nMożesz odłączyć urządzenie.",
+                            "✅",
+                        )
                     print("\n--- GOTOWY NA KOLEJNY ROUTER ---\n")
 
                 elif any(err in line.lower() for err in ("failed", "error", "can't")):
@@ -157,7 +208,7 @@ def main_loop():
             send_telegram(f"Wystąpił wyjątek w skrypcie: {e}", "❌")
             time.sleep(5)
         finally:
-            if "proc" in locals() and proc.poll() is None:
+            if proc is not None and proc.poll() is None:
                 proc.terminate()
 
 
